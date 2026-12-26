@@ -13,6 +13,7 @@ namespace Mixdrome.Phone.Views
     using Windows.UI.Popups;
     using Windows.UI.Xaml;
     using Windows.UI.Xaml.Controls;
+    using Windows.UI.Xaml.Media;
     using Windows.UI.Xaml.Media.Imaging;
     using Windows.UI.Xaml.Navigation;
     public sealed partial class MainPage : Page
@@ -22,6 +23,7 @@ namespace Mixdrome.Phone.Views
         private bool startingPlayback;
         private PhonePlaybackObserver observer;
         private string homeAccount;
+        private ScrollViewer viewport;
         private PhoneHomePanel homeTiles;
         private IList<Album> history = new List<Album>();
         private IList<Playlist> playlists = new List<Playlist>();
@@ -167,11 +169,44 @@ namespace Mixdrome.Phone.Views
             MenuSection.Width = 384 * scale;
         }
 
-        private void OnSectionsInViewChanged(object sender, SectionsInViewChangedEventArgs args)
+        // Both sections peek into the viewport at either end. SectionsInView
+        // alone cannot tell which section owns the command bar on Phone 8.1.
+        private void OnPanoramaLoaded(object sender, RoutedEventArgs args)
         {
-            var hub = (Hub)sender;
-            MenuBar.Visibility = hub.SectionsInView.FirstOrDefault() == MenuSection
-                ? Visibility.Visible : Visibility.Collapsed;
+            if (viewport != null) return;
+            viewport = FindViewport(Panorama);
+            if (viewport != null) viewport.ViewChanged += OnViewChanged;
+            UpdateMenuBar();
+        }
+
+        private static ScrollViewer FindViewport(DependencyObject parent)
+        {
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                var viewer = child as ScrollViewer ?? FindViewport(child);
+                if (viewer != null) return viewer;
+            }
+            return null;
+        }
+
+        private void OnPanoramaUnloaded(object sender, RoutedEventArgs args)
+        {
+            if (viewport != null) viewport.ViewChanged -= OnViewChanged;
+            viewport = null;
+        }
+
+        private void OnViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
+        {
+            if (!args.IsIntermediate) UpdateMenuBar();
+        }
+
+        private void UpdateMenuBar()
+        {
+            // Observe the native Hub without changing its offset or snap points.
+            var menuActive = MenuSection.TransformToVisual(Panorama)
+                .TransformPoint(new Windows.Foundation.Point()).X < Panorama.ActualWidth / 2;
+            MenuBar.Visibility = menuActive ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 }
