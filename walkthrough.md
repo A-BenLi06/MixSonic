@@ -809,3 +809,9 @@
 - 产品化重写 `README.md`（替代旧 `README.textile`）：
   - 基于 `tools/branding/generate.py` 导出 `docs/images/mixsonic-banner.webp` 与 `mixsonic-logo.webp`，并将桌面端及手机端真实截图统一压缩为 `docs/images/*.webp` 嵌入首页展示。
 - 验证：执行 `pwsh -ExecutionPolicy Bypass -File ./tools/ci/run-desktop.ps1` 与 `py -3.13 tools/ci/check.py` 及 `git diff --check`。
+
+## 2026-12-26 16:28:01 +08:00 — Phone 主页 Panorama
+
+- Windows Phone 8.1 WinRT 主页使用原生 Hub 和两个 HubSection，由系统处理横滑、吸附、标题和艺人背景视差，移除手算偏移与 ChangeView。桌面主页已有 MainHub，保持原样。
+- 播放区按模板生命周期同步最近专辑、歌单、播放状态与忙碌状态。菜单磁贴保持原路由，命令栏按当前分区显示。
+- 验证：python tools/phone/check.py、git diff --check 通过。并行构建停滞后，使用 MSBuild 14 单进程编译 x86 Debug 并生成未签名 AppX。中文 WVGA 模拟器首次部署遇到 RPC 错误，尚未确认横滑、菜单命令栏及返回行为。

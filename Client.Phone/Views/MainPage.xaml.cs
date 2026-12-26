@@ -22,6 +22,10 @@ namespace Mixdrome.Phone.Views
         private bool startingPlayback;
         private PhonePlaybackObserver observer;
         private string homeAccount;
+        private PhoneHomePanel homeTiles;
+        private IList<Album> history = new List<Album>();
+        private IList<Playlist> playlists = new List<Playlist>();
+
         public MainPage() { InitializeComponent(); NavigationCacheMode = NavigationCacheMode.Enabled; SizeChanged += OnSizeChanged; }
         protected override async void OnNavigatedTo(NavigationEventArgs args)
         {
@@ -42,7 +46,7 @@ namespace Mixdrome.Phone.Views
         }
         private void OnPlaybackChanged(object sender, EventArgs args)
         {
-            if (active && observer != null && ReferenceEquals(sender, observer)) HomeTiles.SetCurrent(observer.Track, observer.Position);
+            if (active && homeTiles != null && observer != null && ReferenceEquals(sender, observer)) homeTiles.SetCurrent(observer.Track, observer.Position);
         }
         private bool IsCurrent(int version) { return active && generation == version; }
         private void UpdateStatusBanner()
@@ -60,9 +64,11 @@ namespace Mixdrome.Phone.Views
                 if (homeAccount != account)
                 {
                     homeAccount = account;
-                    ArtistBackdrop.Source = null;
-                    HomeTiles.SetHistory(new List<Album>());
-                    HomeTiles.SetMixes(new List<Playlist>());
+                    ArtistBackdrop.ImageSource = null;
+                    history = new List<Album>();
+                    if (homeTiles != null) homeTiles.SetHistory(history);
+                    playlists = new List<Playlist>();
+                    if (homeTiles != null) homeTiles.SetMixes(playlists);
                 }
                 var service = await PhoneSubsonicServiceFactory.CreateAsync();
                 if (!IsCurrent(version)) return;
@@ -71,11 +77,13 @@ namespace Mixdrome.Phone.Views
                 var albums = await api.GetAlbums(new AlbumQuery { Type = AlbumListType.Recent, Size = 3 }).ReadAsync();
                 if (!IsCurrent(version)) return;
                 foreach (var album in albums) album.CoverArt = service.GetCoverArtForId(album.CoverArt);
-                HomeTiles.SetHistory(albums);
+                history = albums;
+                if (homeTiles != null) homeTiles.SetHistory(history);
                 var mixes = (await api.GetPlaylists().ReadAsync()).OrderByDescending(p => p.Changed).ThenByDescending(p => p.Created).Take(2).ToList();
                 if (!IsCurrent(version)) return;
                 foreach (var mix in mixes) mix.CoverArt = service.GetCoverArtForId(mix.CoverArt);
-                HomeTiles.SetMixes(mixes);
+                playlists = mixes;
+                if (homeTiles != null) homeTiles.SetMixes(playlists);
                 // Artist photos are supplied by the account's server, never
                 // inferred from album artwork or a packaged stock portrait.
                 var starred = await api.GetStarred(null).ReadAsync();
@@ -88,7 +96,7 @@ namespace Mixdrome.Phone.Views
                     if (!IsCurrent(version)) return;
                     Uri photo;
                     if (Uri.TryCreate(info.ImageUrl, UriKind.Absolute, out photo) && (photo.Scheme == "http" || photo.Scheme == "https"))
-                    { ArtistBackdrop.Source = new BitmapImage(photo); break; }
+                    { ArtistBackdrop.ImageSource = new BitmapImage(photo); break; }
                 }
             }
             catch (Exception ex) { if (IsCurrent(version)) { StatusText.Text = PhoneText.Format("LoadFailed", ex.Message); UpdateStatusBanner(); } }
@@ -104,7 +112,7 @@ namespace Mixdrome.Phone.Views
         private async Task PlayMe()
         {
             if (startingPlayback) return;
-            var version = generation; startingPlayback = true; HomeTiles.IsBusy = true;
+            var version = generation; startingPlayback = true; if (homeTiles != null) homeTiles.IsBusy = true;
             try
             {
                 var service = await PhoneSubsonicServiceFactory.CreateAsync();
@@ -116,7 +124,7 @@ namespace Mixdrome.Phone.Views
                 Frame.Navigate(typeof(PlaybackPage), new PlaybackNavigationParameter { IsMix = true, Playlist = songs.Select((song, index) => new SongDisplayItem { Id = song.Id, Track = index + 1, Title = song.Title ?? song.Name, Artist = song.Artist, Album = song.Album, CoverArt = song.CoverArt, Duration = song.Duration }).ToList(), StartIndex = 0 });
             }
             catch (Exception ex) { if (IsCurrent(version)) { StatusText.Text = PhoneText.Format("LoadFailed", ex.Message); UpdateStatusBanner(); } }
-            finally { startingPlayback = false; HomeTiles.IsBusy = false; }
+            finally { startingPlayback = false; if (homeTiles != null) homeTiles.IsBusy = false; }
         }
         private void Navigate(string route)
         {
@@ -134,39 +142,36 @@ namespace Mixdrome.Phone.Views
         private void OnMenuClick(object sender, RoutedEventArgs args) { Navigate(((Button)sender).Tag as string); }
         private void OnSettingsClick(object sender, RoutedEventArgs args) { Frame.Navigate(typeof(SettingsPage)); }
         private async void OnHelpClick(object sender, RoutedEventArgs args) { await new MessageDialog(PhoneText.Get("AboutMessage"), PhoneText.Get("UiMixDrome")).ShowAsync(); }
+        // Hub creates section content on demand, independently of the server requests.
+        private void OnHomeLoaded(object sender, RoutedEventArgs args)
+        {
+            homeTiles = (PhoneHomePanel)sender;
+            homeTiles.SetHistory(history);
+            homeTiles.SetMixes(playlists);
+            homeTiles.IsBusy = startingPlayback;
+            if (observer != null) homeTiles.SetCurrent(observer.Track, observer.Position);
+        }
+
+        private void OnHomeUnloaded(object sender, RoutedEventArgs args)
+        {
+            if (ReferenceEquals(sender, homeTiles)) homeTiles = null;
+        }
+
         private void OnSizeChanged(object sender, SizeChangedEventArgs args) { ResizeSections(); }
         private void ResizeSections()
         {
             if (ActualWidth <= 0) return;
             var scale = ActualWidth / 480;
-            Sections.Margin = new Thickness(24 * scale, 168 * scale, 96 * scale, 0);
-            PlaySection.Width = 432 * scale; HomeTiles.Width = 420 * scale; MenuSection.Width = 360 * scale;
-            Wordmark.FontSize = 64 * scale; Wordmark.Margin = new Thickness(20 * scale, 7 * scale, 0, 0);
-            HomeHeader.Height = 168 * scale;
-            MenuRowOne.Height = MenuRowTwo.Height = MenuRowThree.Height = new GridLength(180 * scale);
-            foreach (var tile in new[] { MixesTile, CreateTile, FavouritesTile, MusicTile, OfflineTile })
-            {
-                tile.Height = 168 * scale; tile.Margin = new Thickness(0, 0, 12 * scale, 12 * scale);
-                tile.Width = (tile == FavouritesTile ? 348 : 168) * scale;
-                tile.HorizontalAlignment = HorizontalAlignment.Left;
-                var grid = (Grid)tile.Content;
-                foreach (var child in grid.Children.OfType<TextBlock>())
-                {
-                    child.FontSize = 21 * scale; child.LineHeight = 22 * scale; child.MaxHeight = 44 * scale;
-                    child.Margin = new Thickness(12 * scale, 12 * scale, 12 * scale, 12 * scale);
-                }
-            }
-            ArtistBackdrop.Width = ActualWidth * 1.18; ArtistBackdrop.Height = ActualHeight;
+            Wordmark.FontSize = 64 * scale;
+            PlaySection.Width = 432 * scale;
+            MenuSection.Width = 384 * scale;
         }
-        private void OnPanoramaViewChanged(object sender, ScrollViewerViewChangedEventArgs args)
+
+        private void OnSectionsInViewChanged(object sender, SectionsInViewChangedEventArgs args)
         {
-            BackdropTranslation.X = -Panorama.HorizontalOffset * 0.18;
-            MenuBar.Visibility = Panorama.HorizontalOffset >= PlaySection.Width * 0.5 ? Visibility.Visible : Visibility.Collapsed;
-            if (!args.IsIntermediate)
-            {
-                var target = Panorama.HorizontalOffset >= PlaySection.Width * 0.5 ? Math.Min(PlaySection.Width, Panorama.ScrollableWidth) : 0;
-                if (Math.Abs(Panorama.HorizontalOffset - target) > 0.5) Panorama.ChangeView(target, null, null, false);
-            }
+            var hub = (Hub)sender;
+            MenuBar.Visibility = hub.SectionsInView.FirstOrDefault() == MenuSection
+                ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 }
